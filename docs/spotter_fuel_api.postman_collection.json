@@ -1,0 +1,298 @@
+{
+  "info": {
+    "_postman_id": "a7f3c8e2-91b4-4d62-8c1e-5f4a2b3c4d5e",
+    "name": "Spotter AI — FuelSeek Route Optimization API",
+    "description": "Ready-to-demo Postman v2.1 collection for the Spotter AI Backend Django Engineer assessment.\n\nDefaults to `{{base_url}}` = `http://127.0.0.1:8000`.\n\nHighlights:\n- Single-call truck-aware routing (Valhalla FOSSGIS primary with automatic OSRM fallback)\n- Zero-call offline US city geocoding + pre-geocoded OPIS truckstop dataset\n- Exact minimum-cost refueling optimizer (partial-fill greedy & full-tank DP modes)\n- Shareable interactive Leaflet map URL returned on every optimization call (`{{last_route_id}}`)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000",
+      "type": "string"
+    },
+    {
+      "key": "last_route_id",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health & Dataset Telemetry",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "const json = pm.response.json();",
+              "pm.test('Database is connected and stations are loaded', function () {",
+              "  pm.expect(json.status).to.eql('ok');",
+              "  pm.expect(json.database.connected).to.eql(true);",
+              "  pm.expect(json.stations.us_geocoded).to.be.above(6000);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/health/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "health", ""]
+        },
+        "description": "Verifies DB connectivity, loaded US truckstop counts, geocode precision breakdown, routing provider config, and cache backend."
+      }
+    },
+    {
+      "name": "2. Optimize Cross-Country (LA → NYC · Optimal)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Status code is 200', function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "const json = pm.response.json();",
+              "pm.test('Saves route_id for interactive map demo', function () {",
+              "  pm.expect(json.route_id).to.be.a('string').and.not.empty;",
+              "  pm.collectionVariables.set('last_route_id', json.route_id);",
+              "});",
+              "pm.test('Latency header present and <= 1 external routing call', function () {",
+              "  pm.expect(pm.response.headers.get('X-Response-Time-Ms')).to.exist;",
+              "  pm.expect(json.meta.external_api_calls).to.be.at.most(1);",
+              "});",
+              "pm.test('Returns CPM, total cost, and multiple stops for ~2,790 mi route', function () {",
+              "  pm.expect(json.fuel_plan.stop_count).to.be.at.least(5);",
+              "  pm.expect(json.fuel_plan.total_fuel_cost_usd).to.be.above(0);",
+              "  pm.expect(json.fuel_plan.fuel_cost_per_mile_usd).to.be.above(0);",
+              "  pm.expect(json.map.interactive_url).to.include(json.route_id);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Los Angeles, CA\",\n  \"finish\": \"New York, NY\",\n  \"options\": {\n    \"max_range_miles\": 500,\n    \"mpg\": 10,\n    \"initial_fuel_pct\": 100,\n    \"reserve_miles\": 0,\n    \"corridor_miles\": 5,\n    \"refill_strategy\": \"optimal\",\n    \"vehicle_profile\": \"truck_default\",\n    \"include_geojson\": true\n  }\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Flagship coast-to-coast freight route demonstrating Valhalla commercial truck costing, multiple optimal partial-fill stops, savings vs corridor average, IFTA state mileage breakdown, and GeoJSON + interactive Leaflet map output. Saves `last_route_id` for Request #10."
+      }
+    },
+    {
+      "name": "3. Optimize Mid-Haul (Dallas → Chicago · Full Tank DP)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Dallas, TX\",\n  \"finish\": \"Chicago, IL\",\n  \"options\": {\n    \"max_range_miles\": 500,\n    \"mpg\": 10,\n    \"initial_fuel_pct\": 100,\n    \"reserve_miles\": 0,\n    \"corridor_miles\": 5,\n    \"refill_strategy\": \"full_tank\",\n    \"include_geojson\": true\n  }\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Demonstrates the exact 1D Dynamic Programming `full_tank` strategy (fill to 100% at each stop — fewer stops for OTR driver convenience)."
+      }
+    },
+    {
+      "name": "4. Optimize Short Direct Trip (Austin → Houston · 0 Stops)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Reachable on starting tank with 0 stops', function () {",
+              "  const json = pm.response.json();",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(json.fuel_plan.stop_count).to.eql(0);",
+              "  pm.expect(json.fuel_plan.total_fuel_cost_usd).to.eql(0);",
+              "  pm.expect(json.fuel_plan.estimated_trip_fuel_cost_usd).to.be.above(0);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Austin, TX\",\n  \"finish\": \"Houston, TX\",\n  \"options\": {\n    \"max_range_miles\": 500,\n    \"mpg\": 10,\n    \"initial_fuel_pct\": 100\n  }\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Edge case where trip distance (~165 mi) is within initial 500-mile tank range. Returns 0 en-route stops ($0.00 purchased) alongside full-trip fuel consumption cost estimate."
+      }
+    },
+    {
+      "name": "5. Optimize w/ Reserve & Partial Start Tank (Atlanta → Miami)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Atlanta, GA\",\n  \"finish\": \"Miami, FL\",\n  \"options\": {\n    \"max_range_miles\": 500,\n    \"mpg\": 10,\n    \"initial_fuel_pct\": 60,\n    \"reserve_miles\": 50,\n    \"corridor_miles\": 5,\n    \"refill_strategy\": \"optimal\",\n    \"include_geojson\": true\n  }\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Realistic fleet dispatch scenario: truck departs at 60% tank (30 gal / 300 mi) and enforces a mandatory 50-mile safety reserve buffer at every leg."
+      }
+    },
+    {
+      "name": "6. Optimize GET Alias (Denver → Seattle)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/?start=Denver,%20CO&finish=Seattle,%20WA&max_range_miles=500&mpg=10&refill_strategy=optimal&include_geojson=true",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""],
+          "query": [
+            { "key": "start", "value": "Denver, CO" },
+            { "key": "finish", "value": "Seattle, WA" },
+            { "key": "max_range_miles", "value": "500" },
+            { "key": "mpg", "value": "10" },
+            { "key": "refill_strategy", "value": "optimal" },
+            { "key": "include_geojson", "value": "true" }
+          ]
+        },
+        "description": "Convenience GET endpoint for browser links, cURL one-liners, and Mountain West sparse-corridor auto-widening."
+      }
+    },
+    {
+      "name": "7. Optimize Coordinates Input (Chicago → Detroit)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": {\n    \"lat\": 41.8781,\n    \"lon\": -87.6298,\n    \"label\": \"Chicago Loop Yard\"\n  },\n  \"finish\": {\n    \"lat\": 42.3314,\n    \"lon\": -83.0458,\n    \"label\": \"Detroit Freight Hub\"\n  },\n  \"options\": {\n    \"initial_fuel_pct\": 45,\n    \"reserve_miles\": 25\n  }\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Accepts exact GPS `{lat, lon, label}` coordinates directly — ideal for TMS / ELD geofence integration."
+      }
+    },
+    {
+      "name": "8. Error Case — Out of Contiguous USA (400)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Returns 400 out_of_coverage', function () {",
+              "  pm.response.to.have.status(400);",
+              "  const json = pm.response.json();",
+              "  pm.expect(json.code).to.eql('out_of_coverage');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"start\": \"Honolulu, HI\",\n  \"finish\": \"Anchorage, AK\"\n}"
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/route/optimize/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "route", "optimize", ""]
+        },
+        "description": "Validates contiguous USA coverage guard. Rejects HI/AK/Canada cleanly with HTTP 400 and structured JSON error."
+      }
+    },
+    {
+      "name": "9. Filter Stations (TX · Love's)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/stations/?state=TX&brand=Love%27s&ordering=price_median",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "stations", ""],
+          "query": [
+            { "key": "state", "value": "TX" },
+            { "key": "brand", "value": "Love's" },
+            { "key": "ordering", "value": "price_median" }
+          ]
+        },
+        "description": "Paginated, filterable station directory supporting `state`, `brand`, `city`, `q`, `geocode_precision`, `country`, and `ordering`."
+      }
+    },
+    {
+      "name": "10. Interactive Route Map (Standalone HTML)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}/api/v1/maps/{{last_route_id}}/",
+          "host": ["{{base_url}}"],
+          "path": ["api", "v1", "maps", "{{last_route_id}}", ""]
+        },
+        "description": "Run Request #2 first so `{{last_route_id}}` is populated, then open this URL in a browser (or preview HTML in Postman) to inspect the interactive Leaflet map with clickable price-pill stop markers."
+      }
+    }
+  ]
+}
